@@ -2,7 +2,7 @@
 
 **Can a point cloud classifier tell when it is wrong?** This project benchmarks how well different *trust scores* flag incorrect predictions made by PointNet and DGCNN on corrupted 3D data, and tests a perturbation-consistency score as a cheap alternative to standard uncertainty methods.
 
-*Course research project, 3D Computer Vision, Wayne State University (Fall 2026). Author: Sanika Annadate.*
+*Course research project, CSC 5991: AI for Augmented and Virtual Reality, Wayne State University (Fall 2026). Author: Sanika Annadate.*
 
 ---
 
@@ -16,7 +16,7 @@ This project asks: **given a corrupted input, which trust score best separates c
 
 <p align="center"><b>Corrupted input → classifier → prediction → trust score → trust it, or flag it</b></p>
 
-1. **Train** PointNet and DGCNN on clean ModelNet40 (1,024 points per object).
+1. **Train** PointNet and DGCNN on clean ModelNet40 (1,024 points per object, all 40 classes).
 2. **Test** on ModelNet40-C: 15 realistic corruption types at severities 1, 3, and 5, plus the clean test set.
 3. **Score every prediction** with four trust scores:
 
@@ -33,6 +33,7 @@ For perturbation consistency, each copy gets small random jitter (σ = 0.01, cli
    - **AUROC**: does the score rank correct predictions above wrong ones? (0.5 = random, 1.0 = perfect)
    - **AURC**: error rate on what's left if the model abstains on its least-trusted predictions (lower = better)
    - **ECE**: calibration error of the softmax confidence
+5. **Ablate** the perturbation recipe to understand why the proposed score behaves differently across architectures.
 
 ## Results
 
@@ -62,10 +63,24 @@ For perturbation consistency, each copy gets small random jitter (σ = 0.01, cli
 
 <p align="center"><img src="figures/4_ours_vs_softmax.png" width="520"></p>
 
+### Ablation: does point duplication hurt DGCNN?
+
+Perturbation-consistency AUROC on DGCNN at severity 3, with the original perturbation (jitter + dropped/duplicated points) vs. jitter only:
+
+| Corruption | Softmax | Ours (jitter + drop) | Ours (jitter only) |
+|---|---|---|---|
+| Gaussian | 0.840 | 0.795 | 0.840 |
+| Background | 0.764 | 0.546 | 0.711 |
+| LiDAR | 0.781 | 0.671 | 0.778 |
+| Occlusion | 0.771 | 0.762 | **0.791** |
+| **Average** | **0.789** | 0.694 | 0.780 |
+
+Removing point duplication improved the proposed score on all four corruptions, closing most of the gap to softmax and surpassing it under occlusion.
+
 ## Key findings
 
 1. **Softmax confidence is a strong, free baseline.** It was the best failure detector on average for both models, and MC Dropout matched it closely at 8× the cost. This echoes findings in image classification that simple confidence is hard to beat for misclassification detection.
-2. **Perturbation consistency is competitive on PointNet but not on DGCNN.** On PointNet it nearly matched softmax (0.819 vs. 0.829) and slightly outperformed it on the two hardest corruptions, background noise (0.596 vs. 0.585) and LiDAR (0.763 vs. 0.756). On DGCNN it trailed on every corruption. A plausible (not yet tested) explanation: duplicating points disrupts DGCNN's k-nearest-neighbor graphs, while PointNet's max pooling is largely unaffected by duplicates.
+2. **Perturbation consistency is competitive on PointNet; point duplication explains its weakness on DGCNN.** On PointNet it nearly matched softmax (0.819 vs. 0.829) and slightly outperformed it on the two hardest corruptions, background noise (0.596 vs. 0.585) and LiDAR (0.763 vs. 0.756). On DGCNN it trailed on every corruption. An ablation traced this to point duplication: re-running four severity-3 corruptions with jitter-only perturbation (no dropped/duplicated points) raised DGCNN's average AUROC from 0.694 to 0.780, close to softmax (0.789), and above softmax under occlusion (0.791 vs. 0.771). Duplicated points likely disrupt DGCNN's k-nearest-neighbor graphs, while PointNet's max pooling is largely unaffected.
 3. **Averaging probabilities beats counting votes.** Using the average probability across K copies, instead of the fraction of copies that agree, raised AUROC substantially (PointNet: 0.819 vs. 0.583; DGCNN: 0.752 vs. 0.685), because vote counts produce many ties.
 4. **Detection gets harder as corruption gets worse**, for every method (e.g., DGCNN softmax AUROC 0.846 → 0.812 from severity 1 to 5).
 5. **The models are underconfident, not overconfident.** DGCNN is 91% accurate on clean data but only 69% confident on average, likely due to label smoothing in the training recipe.
@@ -74,9 +89,9 @@ For perturbation consistency, each copy gets small random jitter (σ = 0.01, cli
 
 ## Limitations and future work
 
-- Corrupted data evaluated at severities 1, 3, and 5 only (compute limits); single random seed.
+- Corrupted data evaluated at severities 1, 3, and 5 only (compute limits); single random seed, so small differences between methods may not be significant.
 - DGCNN trained for 50 epochs (PointNet for 100); the PointNet implementation is the simplified version from the DGCNN repository (no T-Net).
-- Only one perturbation recipe was tested. Next steps: a jitter-only ablation to test the DGCNN neighbor-graph explanation, varying K (4/8/16), and point-subsampling instead of duplication.
+- The perturbation ablation covered four corruptions at severity 3 with one seed. Next steps: jitter-only perturbation on the full benchmark for both models, varying K (4/8/16), and point subsampling instead of duplication.
 - Real-scan evaluation (e.g., ScanObjectNN) to check that findings transfer beyond synthetic corruptions.
 
 ## Repository structure
@@ -84,7 +99,7 @@ For perturbation consistency, each copy gets small random jitter (σ = 0.01, cli
 ```
 ├── README.md
 ├── notebooks/
-│   ├── colab_pipeline.ipynb     # setup, training, DGCNN evaluation, analysis, figures
+│   ├── colab_pipeline.ipynb     # setup, training, DGCNN evaluation, ablation, analysis, figures
 │   └── kaggle_pointnet.ipynb    # PointNet evaluation
 ├── results/
 │   └── all_results.csv          # every metric, per model × corruption × severity
@@ -96,7 +111,7 @@ For perturbation consistency, each copy gets small random jitter (σ = 0.01, cli
 1. Open `notebooks/colab_pipeline.ipynb` in Google Colab with a **T4 GPU** runtime.
 2. Run the setup cells: they mount Google Drive, clone the [DGCNN repository](https://github.com/WangYueFt/dgcnn), and download ModelNet40 (HDF5, 2,048-point version) and [ModelNet40-C](https://zenodo.org/records/6017834).
 3. Train both models (~45 min PointNet, ~2 h DGCNN on a T4).
-4. Run the evaluation loop (results are saved per file, so it can resume after a disconnect), then the analysis and figure cells.
+4. Run the evaluation loop (results are saved per file, so it can resume after a disconnect), then the ablation, analysis, and figure cells.
 5. `notebooks/kaggle_pointnet.ipynb` runs the same evaluation for PointNet on Kaggle; it expects the trained checkpoints as a Kaggle dataset input.
 
 **Requirements:** Python 3, PyTorch, NumPy, h5py, scikit-learn, pandas, matplotlib.
